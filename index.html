@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>タイムカード</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      text-align: center;
+      padding: 40px;
+    }
+    #history {
+      text-align: left;
+      margin-top: 40px;
+      max-width: 600px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+  </style>
+</head>
+<body>
+  <h1>タイムカード</h1>
+
+  <ul id="todayLog">
+    <li>出勤時間: <span id="clockIn">未記録</span></li>
+    <li>昼休み開始: <span id="lunchStart">未記録</span></li>
+    <li>昼休み終了: <span id="lunchEnd">未記録</span></li>
+    <li>退勤時間: <span id="clockOut">未記録</span></li>
+  </ul>
+
+  <div id="history">
+    <h2>過去の記録</h2>
+    <div id="historyList"></div>
+  </div>
+
+  <script>
+    const GAS_URL = "YOUR_GAS_DEPLOY_URL_HERE";  // ←ここを自分のWeb AppsのURLに変更
+
+    const steps = [
+      { key: "clockIn", label: "出勤しますか？", name: "出勤" },
+      { key: "lunchStart", label: "お昼ごはんにしますか？", name: "昼休み開始" },
+      { key: "lunchEnd", label: "お仕事再開しますか？", name: "昼休み終了" },
+      { key: "clockOut", label: "退勤しますか？", name: "退勤" }
+    ];
+
+    function getTodayKey() {
+      const now = new Date();
+      if (now.getHours() < 7) now.setDate(now.getDate() - 1); // 7時前は前日扱い
+      return now.toISOString().slice(0, 10); // YYYY-MM-DD
+    }
+
+    const todayKey = getTodayKey();
+    const fullKey = (stepKey) => `${todayKey}_${stepKey}`;
+
+    function getCurrentStepIndex() {
+      for (let i = 0; i < steps.length; i++) {
+        if (!localStorage.getItem(fullKey(steps[i].key))) return i;
+      }
+      return -1;
+    }
+
+    function updateTodayDisplay() {
+      steps.forEach(s => {
+        document.getElementById(s.key).textContent = localStorage.getItem(fullKey(s.key)) || "未記録";
+      });
+    }
+
+    function showHistory() {
+      const historyDiv = document.getElementById("historyList");
+      const logsByDate = {};
+
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        const v = localStorage.getItem(k);
+        const match = k.match(/^(\d{4}-\d{2}-\d{2})_(.+)$/);
+        if (!match) continue;
+        const [_, date, step] = match;
+        if (!logsByDate[date]) logsByDate[date] = {};
+        logsByDate[date][step] = v;
+      }
+
+      const sortedDates = Object.keys(logsByDate).sort().reverse();
+      sortedDates.forEach(date => {
+        if (date === todayKey) return;
+
+        const data = logsByDate[date];
+        const html = `
+          <details>
+            <summary>${date}</summary>
+            <ul>
+              <li>出勤: ${data.clockIn || "未記録"}</li>
+              <li>昼休み開始: ${data.lunchStart || "未記録"}</li>
+              <li>昼休み終了: ${data.lunchEnd || "未記録"}</li>
+              <li>退勤: ${data.clockOut || "未記録"}</li>
+            </ul>
+          </details>
+        `;
+        historyDiv.insertAdjacentHTML("beforeend", html);
+      });
+    }
+
+    function promptStep(stepIndex) {
+      if (stepIndex === -1) {
+        alert("本日の記録はすべて完了しています。");
+        return;
+      }
+
+      const step = steps[stepIndex];
+      const result = confirm(step.label);
+      if (!result) return;
+
+      const now = new Date();
+      const time = now.toLocaleTimeString();
+      const date = todayKey;
+
+      fetch(GAS_URL, {
+        method: "POST",
+        body: JSON.stringify({
+          date: date,
+          step: step.name,
+          time: time,
+        }),
+        headers: {
+          "Content-Type": "application/json"
+        }
+      }).then(() => {
+        localStorage.setItem(`${date}_${step.key}`, time);
+        location.reload();
+      }).catch(err => {
+        alert("スプレッドシートの取得に失敗しました: " + err.message);
+      });
+    }
+
+    window.addEventListener("load", () => {
+      updateTodayDisplay();
+      showHistory();
+      const step = getCurrentStepIndex();
+      promptStep(step);
+    });
+  </script>
+</body>
+</html>
